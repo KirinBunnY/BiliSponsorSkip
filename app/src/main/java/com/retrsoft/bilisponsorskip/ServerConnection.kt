@@ -39,7 +39,7 @@ internal object ServerConnection {
     fun resolve(value: String): String =
         normalize(if (isRetiredPreset(value)) DEFAULT_URL else value) ?: DEFAULT_URL
 
-    data class ProbeResult(val available: Boolean, val elapsedMs: Long, val message: String)
+    data class ProbeResult(val available: Boolean, val elapsedMs: Long, val message: String, val retryable: Boolean = true)
 
     // A read-only API request, measured through the entire response body, never ICMP ping.
     fun probe(value: String): ProbeResult {
@@ -84,4 +84,50 @@ internal object ServerConnection {
             connection?.disconnect()
         }
     }
+
+    /**
+     * /api/ready 是 server_list 仓库 CI 使用的轻量探活端点，返回纯文本 OK。
+     * 响应体远小于片段接口，适合启动后在后台给节点池预热。
+     */
+    fun probeReady(value: String): ProbeResult {
+        val url = normalize(value) ?: return ProbeResult(false, 0, "地址格式无效", retryable = false)
+        val started = System.nanoTime()
+        var connection: HttpURLConnection? = null
+        fun elapsed() = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+        return try {
+            connection = URI("$url/api/ready").toURL().openConnection() as HttpURLConnection
+            connection.requestMethod = "GET"
+            connection.connectTimeout = READY_TIMEOUT_MS
+            connection.readTimeout = READY_TIMEOUT_MS
+            connection.useCaches = false
+            connection.instanceFollowRedirects = false
+            connection.setRequestProperty("Accept", "text/plain")
+            connection.setRequestProperty("Cache-Control", "no-cache")
+            connection.setRequestProperty("Origin", "BiliSponsorSkip")
+            val code = connection.responseCode
+            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader(Charsets.UTF_8)
+                ?.use { reader ->
+                    val buffer = CharArray(64)
+                    val read = reader.read(buffer)
+                    if (read <= 0) "" else String(buffer, 0, read)
+                }
+                .orEmpty()
+                .trim()
+            when {
+                code == HttpURLConnection.HTTP_OK && body.startsWith("OK") ->
+                    ProbeResult(true, elapsed(), "API 可用")
+                // 4xx 说明节点没有实现 /api/ready，不代表节点已死，不参与退避。
+                code in 400..499 ->
+                    ProbeResult(false, elapsed(), "HTTP $code，节点未提供 /api/ready", retryable = false)
+                else -> ProbeResult(false, elapsed(), "HTTP $code")
+            }
+        } catch (error: Exception) {
+            ProbeResult(false, elapsed(), error.message ?: error.javaClass.simpleName)
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private const val READY_TIMEOUT_MS = 3_000
 }

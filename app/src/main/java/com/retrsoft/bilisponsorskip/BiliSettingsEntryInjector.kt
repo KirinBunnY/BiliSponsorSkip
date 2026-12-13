@@ -168,6 +168,8 @@ private class EmbeddedSettingsDialog(
 ) {
     private val initial = settings.refresh()
     private var serverUrl = initial.serverUrl
+    private var serverMode = initial.serverMode
+    private var allowMirrorWrite = initial.allowMirrorWrite
     private val colors = embeddedSettingsColors(isDarkDialogTheme(activity))
     private val switches = linkedMapOf<String, Switch>()
     private val categoryModes = initial.categoryModes.toMutableMap()
@@ -200,10 +202,24 @@ private class EmbeddedSettingsDialog(
         body.addView(spinnerRow("最短片段时长", "更短的片段不会提示或跳过", minimumDurationSpinner))
 
         body.addView(section("服务器连接"))
-        val serverRow = actionRow("选择接入点与测试延迟", "支持预置地址 A/B 和自定义地址；保存设置后生效") {
-            showServerConnectionDialog(activity, serverUrl) { url ->
-                serverUrl = url
-                Toast.makeText(activity, "已选择 $url，保存设置后生效", Toast.LENGTH_SHORT).show()
+        val catalogRepository = ServerCatalogRepository(activity)
+        val serverRow = actionRow(
+            "选择接入点与测试延迟",
+            if (initial.serverMode == ServerMode.AUTO) {
+                "自动选择节点（写入只走主站）· ${initial.serverUrl}"
+            } else {
+                "手动地址 ${initial.serverUrl}"
+            },
+        ) {
+            showServerConnectionDialog(
+                activity,
+                ServerSelection(serverMode, serverUrl, allowMirrorWrite),
+                catalogRepository::nodes,
+            ) { selection ->
+                serverMode = selection.mode
+                serverUrl = selection.url
+                allowMirrorWrite = selection.allowMirrorWrite
+                Toast.makeText(activity, "已更新接入策略，保存设置后生效", Toast.LENGTH_SHORT).show()
             }
         }
         body.addView(serverRow)
@@ -320,6 +336,8 @@ private class EmbeddedSettingsDialog(
         }
         val saved = initial.copy(
                 serverUrl = serverUrl,
+                serverMode = serverMode,
+                allowMirrorWrite = allowMirrorWrite,
                 enabled = switch(SettingsContract.KEY_ENABLED),
                 notifyFound = switch(SettingsContract.KEY_NOTIFY_FOUND),
                 notifySkipped = switch(SettingsContract.KEY_NOTIFY_SKIPPED),

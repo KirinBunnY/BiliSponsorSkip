@@ -52,6 +52,10 @@ class SettingsSyncReceiver : BroadcastReceiver() {
         val defaults = SettingsSnapshot()
         val snapshot = defaults.copy(
             serverUrl = ServerConnection.resolve(preferences.getString(SettingsContract.KEY_SERVER_URL, defaults.serverUrl).orEmpty()),
+            serverMode = ServerMode.fromPersisted(
+                preferences.getString(SettingsContract.KEY_SERVER_MODE, ServerMode.AUTO.persistedValue),
+            ),
+            allowMirrorWrite = preferences.getBoolean(SettingsContract.KEY_ALLOW_MIRROR_WRITE, defaults.allowMirrorWrite),
             enabled = preferences.getBoolean(SettingsContract.KEY_ENABLED, defaults.enabled),
             notifyFound = preferences.getBoolean(SettingsContract.KEY_NOTIFY_FOUND, defaults.notifyFound),
             notifySkipped = preferences.getBoolean(SettingsContract.KEY_NOTIFY_SKIPPED, defaults.notifySkipped),

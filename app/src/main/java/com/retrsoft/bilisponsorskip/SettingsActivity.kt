@@ -161,15 +161,34 @@ class SettingsActivity : AppCompatActivity() {
                 title = "服务器连接"
                 isIconSpaceReserved = false
                 widgetLayoutResource = R.layout.preference_widget_chevron
-                fun refreshServer() {
-                    summary = ServerConnection.resolve(
-                        host.modulePreferences().getString(SettingsContract.KEY_SERVER_URL, ServerConnection.DEFAULT_URL).orEmpty(),
+                val catalogRepository = ServerCatalogRepository(host)
+                fun currentSelection(): ServerSelection {
+                    val preferences = host.modulePreferences()
+                    return ServerSelection(
+                        mode = ServerMode.fromPersisted(preferences.getString(SettingsContract.KEY_SERVER_MODE, null)),
+                        url = ServerConnection.resolve(
+                            preferences.getString(SettingsContract.KEY_SERVER_URL, ServerConnection.DEFAULT_URL).orEmpty(),
+                        ),
+                        allowMirrorWrite = preferences.getBoolean(SettingsContract.KEY_ALLOW_MIRROR_WRITE, false),
                     )
+                }
+
+                fun refreshServer() {
+                    val selection = currentSelection()
+                    summary = if (selection.mode == ServerMode.AUTO) {
+                        "自动选择节点（写入只走主站）· ${selection.url}"
+                    } else {
+                        selection.url
+                    }
                 }
                 refreshServer()
                 setOnPreferenceClickListener {
-                    showServerConnectionDialog(host, summary.toString()) { url ->
-                        host.modulePreferences().edit().putString(SettingsContract.KEY_SERVER_URL, url).apply()
+                    showServerConnectionDialog(host, currentSelection(), catalogRepository::nodes) { selection ->
+                        host.modulePreferences().edit()
+                            .putString(SettingsContract.KEY_SERVER_MODE, selection.mode.persistedValue)
+                            .putString(SettingsContract.KEY_SERVER_URL, selection.url)
+                            .putBoolean(SettingsContract.KEY_ALLOW_MIRROR_WRITE, selection.allowMirrorWrite)
+                            .apply()
                         refreshServer()
                         host.ensureUserId()
                         loadRemoteStats()
@@ -603,6 +622,14 @@ class SettingsActivity : AppCompatActivity() {
                 ServerConnection.resolve(
                     preferences.getString(SettingsContract.KEY_SERVER_URL, ServerConnection.DEFAULT_URL).orEmpty(),
                 ),
+            )
+            putString(
+                SettingsContract.KEY_SERVER_MODE,
+                ServerMode.fromPersisted(preferences.getString(SettingsContract.KEY_SERVER_MODE, null)).persistedValue,
+            )
+            putBoolean(
+                SettingsContract.KEY_ALLOW_MIRROR_WRITE,
+                preferences.getBoolean(SettingsContract.KEY_ALLOW_MIRROR_WRITE, false),
             )
             putBoolean(SettingsContract.KEY_ENABLED, preferences.getBoolean(SettingsContract.KEY_ENABLED, true))
             putBoolean(SettingsContract.KEY_NOTIFY_FOUND, preferences.getBoolean(SettingsContract.KEY_NOTIFY_FOUND, true))

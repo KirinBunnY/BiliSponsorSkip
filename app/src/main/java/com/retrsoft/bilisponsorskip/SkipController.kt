@@ -16,9 +16,18 @@ import java.util.concurrent.atomic.AtomicReference
 
 internal class SkipController(
     private val settings: SettingsRepository,
-    private val client: SponsorBlockClient = SponsorBlockClient { settings.current.serverUrl },
     private val localStatsStore: LocalSkipStatsStore,
+    private val catalog: ServerCatalog = ServerCatalog { emptyList() },
 ) {
+    /** 读取按节点池择优，写入按 mode 过滤；两者都不再直接绑定设置里的单一地址。 */
+    private val pool = ServerPool(
+        catalog = catalog::nodes,
+        configuredUrl = { settings.current.serverUrl },
+        mode = { settings.current.serverMode },
+        allowMirrorWrite = { settings.current.allowMirrorWrite },
+    )
+    private val client = SponsorBlockClient(pool::readUrl).writeThrough(pool::writeUrl)
+
     data class VideoKey(val bvid: String, val cid: String)
 
     data class UiSnapshot(
@@ -83,14 +92,16 @@ internal class SkipController(
     private var activeManualNoticeKey: String? = null
 
     @Volatile
-    private var configuredServer = settings.current.serverUrl
+    private var configuredSignature = settings.current.serverSignature()
 
     init {
         settings.onSettingsChanged = {
-            if (configuredServer != settings.current.serverUrl) {
-                configuredServer = settings.current.serverUrl
+            val signature = settings.current.serverSignature()
+            if (configuredSignature != signature) {
+                configuredSignature = signature
                 segmentCache.clear()
                 retryAfter.clear()
+                Log.d("server strategy changed ($signature); segment cache cleared")
             }
             notifyUiStateChanged()
         }
@@ -260,10 +271,10 @@ internal class SkipController(
             return
         }
         executor.execute {
-            val requestedServer = settings.current.serverUrl
-            val result = client.getSponsorSegments(key.bvid, key.cid)
-            if (requestedServer != settings.current.serverUrl) {
-                mainHandler.post { callback(SponsorBlockClient.Result.Failure(false, "刷新期间服务器已切换，请重试")) }
+            val requestedSignature = settings.current.serverSignature()
+            val result = fetchWithFailover(key).result
+            if (requestedSignature != settings.current.serverSignature()) {
+                mainHandler.post { callback(SponsorBlockClient.Result.Failure(false, "刷新期间服务器策略已变更，请重试")) }
                 return@execute
             }
             if (result is SponsorBlockClient.Result.Success) {
@@ -443,28 +454,93 @@ internal class SkipController(
     private fun manualNoticeKey(key: VideoKey, segment: SponsorBlockClient.Segment): String =
         "${key.bvid}:${key.cid}:${segment.uuid}:${segment.startMs}:${segment.endMs}"
 
+    private class FetchOutcome(
+        val result: SponsorBlockClient.Result,
+        val tried: List<String>,
+    )
+
+    /**
+     * 同一次请求内做故障转移：每次换一个候选节点并收紧超时。
+     * 打不通的节点立即退避，不再对同一个死地址重试三次。
+     */
+    private fun fetchWithFailover(key: VideoKey): FetchOutcome {
+        val tried = LinkedHashSet<String>()
+        var last: SponsorBlockClient.Result = SponsorBlockClient.Result.Failure(true, "no candidate server")
+        var attempt = 0
+        while (attempt < MAX_READ_ATTEMPTS) {
+            attempt++
+            val fresh = pool.nextUrl(writable = false, exclude = tried)
+            // 只有一个候选（手动模式或自建服务器）时允许对同一地址重试，
+            // 保持原有的瞬断容错；有多个候选时优先换节点而不是原地重试。
+            val url = fresh ?: tried.singleOrNull() ?: break
+            if (fresh == null) Thread.sleep(RETRY_DELAY_MS)
+            tried += url
+            val startedAt = System.nanoTime()
+            val result = SponsorBlockClient { url }.getSponsorSegments(
+                bvid = key.bvid,
+                cid = key.cid,
+                connectTimeoutMs = READ_CONNECT_TIMEOUT_MS,
+                readTimeoutMs = READ_TIMEOUT_MS,
+            )
+            val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
+            when (result) {
+                is SponsorBlockClient.Result.Success -> {
+                    pool.markSuccess(url, elapsedMs)
+                    Log.d("segments fetched from $url in ${elapsedMs}ms")
+                    return FetchOutcome(result, tried.toList())
+                }
+
+                is SponsorBlockClient.Result.Failure -> {
+                    pool.markFailure(url, result.retryable)
+                    Log.d("node $url failed: ${result.message} (retryable=${result.retryable})")
+                    last = result
+                    if (!result.retryable) return FetchOutcome(result, tried.toList())
+                }
+            }
+        }
+        return FetchOutcome(last, tried.toList())
+    }
+
+    /**
+     * 启动后在后台给节点池预热：并发探活前几个候选，让第一次播放就能选中可用且较快的节点。
+     * 只在后台线程调用，最坏几秒内结束，绝不阻塞播放路径。
+     */
+    fun warmUpServers(limit: Int = WARM_UP_NODES) {
+        val pending = java.util.concurrent.ConcurrentLinkedQueue(pool.statuses().take(limit).map { it.node.url })
+        if (pending.isEmpty()) return
+        val threads = (1..minOf(WARM_UP_CONCURRENCY, pending.size)).map { index ->
+            Thread({
+                while (true) {
+                    val url = pending.poll() ?: break
+                    val probe = ServerConnection.probeReady(url)
+                    if (probe.available) {
+                        pool.markSuccess(url, probe.elapsedMs)
+                    } else if (probe.retryable) {
+                        pool.markFailure(url, true)
+                    }
+                }
+            }, "BiliSponsorSkip-warmup-$index").apply { isDaemon = true; start() }
+        }
+        threads.forEach { it.join(WARM_UP_JOIN_MS) }
+        Log.d("server warm-up finished: read=${pool.readUrl()}; write=${pool.writeUrl()}")
+    }
+
     private fun ensureLoaded(key: VideoKey) {
         if (System.currentTimeMillis() < (retryAfter[key] ?: 0L)) return
         if (segmentCache.containsKey(key) || !loading.add(key)) return
         executor.execute {
             try {
-                val requestedServer = settings.current.serverUrl
-                var attempt = 0
-                var result: SponsorBlockClient.Result
-                do {
-                    attempt++
-                    result = client.getSponsorSegments(key.bvid, key.cid)
-                    if (result is SponsorBlockClient.Result.Failure && result.retryable && attempt < MAX_ATTEMPTS) {
-                        Thread.sleep(RETRY_DELAY_MS * attempt)
-                    }
-                } while (result is SponsorBlockClient.Result.Failure && result.retryable && attempt < MAX_ATTEMPTS)
-
-                if (requestedServer != settings.current.serverUrl) return@execute
-                when (result) {
+                val requestedSignature = settings.current.serverSignature()
+                val outcome = fetchWithFailover(key)
+                if (requestedSignature != settings.current.serverSignature()) return@execute
+                when (val result = outcome.result) {
                     is SponsorBlockClient.Result.Success -> {
                         retryAfter.remove(key)
                         segmentCache[key] = result.segments
-                        Log.d("loaded ${result.segments.size} special segment(s) for ${key.bvid}+${key.cid}")
+                        Log.d(
+                            "loaded ${result.segments.size} special segment(s) for " +
+                                "${key.bvid}+${key.cid} from ${outcome.tried.lastOrNull()}",
+                        )
                         notifySegmentsFound(key, result.segments, settings.current)
                         notifyUiStateChanged()
                     }
@@ -472,9 +548,12 @@ internal class SkipController(
                     is SponsorBlockClient.Result.Failure -> {
                         retryAfter[key] = System.currentTimeMillis() +
                             if (result.retryable) TRANSIENT_FAILURE_COOLDOWN_MS else PERMANENT_FAILURE_COOLDOWN_MS
-                        Log.e("segment request failed for ${key.bvid}+${key.cid}: ${result.message}")
+                        Log.e(
+                            "segment request failed for ${key.bvid}+${key.cid} " +
+                                "after ${outcome.tried.size} node(s): ${result.message}",
+                        )
                         if (key == activeVideo.get() && settings.current.notifyFetchFailure) {
-                            showToast("特殊片段获取失败，请稍后重试")
+                            showToast("特殊片段获取失败：已尝试 ${outcome.tried.size} 个节点均不可用")
                         }
                     }
                 }
@@ -626,8 +705,14 @@ internal class SkipController(
         const val SEEK_COOLDOWN_MS = 3_000L
         const val SEGMENT_START_WINDOW_MS = 2_000
         const val PERSISTENT_PLAYER_NOTICE_DURATION_MS = 100_000L
-        const val MAX_ATTEMPTS = 3
+        /** 单次读取尝试的上限；故障转移靠「换节点」而不是「重试同一节点」。 */
+        const val MAX_READ_ATTEMPTS = 3
         const val RETRY_DELAY_MS = 1_000L
+        const val READ_CONNECT_TIMEOUT_MS = 4_000
+        const val READ_TIMEOUT_MS = 7_000
+        const val WARM_UP_NODES = 8
+        const val WARM_UP_CONCURRENCY = 4
+        const val WARM_UP_JOIN_MS = 4_000L
         const val TRANSIENT_FAILURE_COOLDOWN_MS = 30_000L
         const val PERMANENT_FAILURE_COOLDOWN_MS = 5 * 60_000L
         const val DIAGNOSTIC_DELAY_MS = 8_000L

@@ -10,6 +10,8 @@ import de.robv.android.xposed.XSharedPreferences
 
 internal data class SettingsSnapshot(
     val serverUrl: String = ServerConnection.DEFAULT_URL,
+    val serverMode: ServerMode = ServerMode.AUTO,
+    val allowMirrorWrite: Boolean = false,
     val enabled: Boolean = true,
     val notifyFound: Boolean = true,
     val notifySkipped: Boolean = true,
@@ -39,6 +41,13 @@ internal enum class CategoryMode(val persistedValue: String) {
 
 internal fun SettingsSnapshot.categoryMode(category: String): CategoryMode =
     categoryModes[category] ?: CategoryMode.DISABLED
+
+/**
+ * 只有「接入策略本身」变化才需要清空片段缓存。
+ * 节点池在运行期自动漂移（换节点）不属于策略变化：各节点数据同源，清了反而多余。
+ */
+internal fun SettingsSnapshot.serverSignature(): String =
+    "${serverMode.persistedValue}|$serverUrl|$allowMirrorWrite"
 
 internal class SettingsRepository(
     private val application: Application,
@@ -74,6 +83,8 @@ internal class SettingsRepository(
             .clear()
             .putBoolean(MIRROR_READY, true)
             .putString(SettingsContract.KEY_SERVER_URL, snapshot.serverUrl)
+            .putString(SettingsContract.KEY_SERVER_MODE, snapshot.serverMode.persistedValue)
+            .putBoolean(SettingsContract.KEY_ALLOW_MIRROR_WRITE, snapshot.allowMirrorWrite)
             .putBoolean(SettingsContract.KEY_ENABLED, snapshot.enabled)
             .putBoolean(SettingsContract.KEY_NOTIFY_FOUND, snapshot.notifyFound)
             .putBoolean(SettingsContract.KEY_NOTIFY_SKIPPED, snapshot.notifySkipped)
@@ -211,6 +222,10 @@ internal class SettingsRepository(
         contains: (String) -> Boolean,
     ) = SettingsSnapshot(
         serverUrl = ServerConnection.resolve(getString(SettingsContract.KEY_SERVER_URL, ServerConnection.DEFAULT_URL)),
+        serverMode = ServerMode.fromPersisted(
+            getString(SettingsContract.KEY_SERVER_MODE, ServerMode.AUTO.persistedValue),
+        ),
+        allowMirrorWrite = getBoolean(SettingsContract.KEY_ALLOW_MIRROR_WRITE, false),
         enabled = getBoolean(SettingsContract.KEY_ENABLED, true),
         notifyFound = getBoolean(SettingsContract.KEY_NOTIFY_FOUND, true),
         notifySkipped = getBoolean(SettingsContract.KEY_NOTIFY_SKIPPED, true),
@@ -260,6 +275,8 @@ internal class SettingsRepository(
 internal object SettingsContract {
     const val MODULE_PACKAGE = "com.retrsoft.bilisponsorskip"
     const val KEY_SERVER_URL = "server_url"
+    const val KEY_SERVER_MODE = "server_mode"
+    const val KEY_ALLOW_MIRROR_WRITE = "allow_mirror_write"
     const val KEY_ENABLED = "enabled"
     const val KEY_AUTO_SKIP = "auto_skip"
     const val KEY_NOTIFY_FOUND = "notify_found"
@@ -338,6 +355,8 @@ internal object SettingsContract {
 
     fun settingsBundle(snapshot: SettingsSnapshot) = Bundle().apply {
         putString(KEY_SERVER_URL, snapshot.serverUrl)
+        putString(KEY_SERVER_MODE, snapshot.serverMode.persistedValue)
+        putBoolean(KEY_ALLOW_MIRROR_WRITE, snapshot.allowMirrorWrite)
         putBoolean(KEY_ENABLED, snapshot.enabled)
         putBoolean(KEY_NOTIFY_FOUND, snapshot.notifyFound)
         putBoolean(KEY_NOTIFY_SKIPPED, snapshot.notifySkipped)
@@ -356,6 +375,7 @@ internal object SettingsContract {
     }
 
     val BOOLEAN_SETTING_KEYS = listOf(
+        KEY_ALLOW_MIRROR_WRITE,
         KEY_ENABLED,
         KEY_NOTIFY_FOUND,
         KEY_NOTIFY_SKIPPED,
@@ -367,7 +387,7 @@ internal object SettingsContract {
     )
 
     val STRING_SETTING_KEYS: List<String>
-        get() = listOf(KEY_SERVER_URL, KEY_MIN_DURATION, KEY_USER_ID, KEY_USERNAME) +
+        get() = listOf(KEY_SERVER_URL, KEY_SERVER_MODE, KEY_MIN_DURATION, KEY_USER_ID, KEY_USERNAME) +
             CATEGORIES.map(::categoryModeKey) + CATEGORIES.map(::categoryColorKey)
 
     fun sourceStatsKey(source: String, value: String) = "$KEY_LOCAL_STATS_SOURCE_PREFIX${source}_$value"

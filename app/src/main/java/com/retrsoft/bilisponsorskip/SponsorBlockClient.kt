@@ -10,7 +10,17 @@ import java.security.MessageDigest
 internal class SponsorBlockClient(
     private val serverUrl: () -> String = { ServerConnection.DEFAULT_URL },
 ) {
+    /**
+     * 写入（提交、投票、改名）可以走与读取不同的地址。
+     * 单独用 setter 而不是构造参数，是为了保住 `SponsorBlockClient { ... }` 尾随 lambda 的既有写法：
+     * 一旦多一个参数，尾随 lambda 会绑到最后一个参数上，读取就会悄悄回落到默认地址。
+     */
+    private var writeServerUrl: (() -> String)? = null
+
+    fun writeThrough(url: () -> String): SponsorBlockClient = apply { writeServerUrl = url }
+
     private val server: String get() = ServerConnection.resolve(serverUrl())
+    private val writeServer: String get() = ServerConnection.resolve(writeServerUrl?.invoke() ?: serverUrl())
     data class UserContributionStats(
         val viewCount: Long,
         val minutesSaved: Double,
@@ -40,13 +50,22 @@ internal class SponsorBlockClient(
         data class Failure(val retryable: Boolean, val message: String) : Result
     }
 
-    fun getSponsorSegments(bvid: String, cid: String): Result {
+    /**
+     * 读取片段。故障转移时由调用方收紧超时，好让「打不通的节点」尽快让位给下一个候选，
+     * 而不是让播放器干等默认的 10s 连接 + 15s 读取。
+     */
+    fun getSponsorSegments(
+        bvid: String,
+        cid: String,
+        connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
+        readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
+    ): Result {
         val prefix = sha256(bvid.trim()).take(4)
         val connection = URI.create("$server/api/skipSegments/$prefix").toURL().openConnection() as HttpURLConnection
         return try {
             connection.requestMethod = "GET"
-            connection.connectTimeout = 10_000
-            connection.readTimeout = 15_000
+            connection.connectTimeout = connectTimeoutMs
+            connection.readTimeout = readTimeoutMs
             connection.setRequestProperty("Accept", "application/json")
             connection.setRequestProperty("Origin", "BiliSponsorSkip")
             connection.setRequestProperty("X-Ext-Version", "0.13.0")
@@ -78,7 +97,7 @@ internal class SponsorBlockClient(
         durationMs: Int,
     ): MutationResult {
         val body = createSubmitPayload(bvid, cid, userId, category, startMs, endMs, durationMs)
-        return executeMutation("$server/api/skipSegments", body.toString())
+        return executeMutation("$writeServer/api/skipSegments", body.toString())
     }
 
     internal fun createSubmitPayload(
@@ -110,13 +129,13 @@ internal class SponsorBlockClient(
     }
 
     fun vote(uuid: String, userId: String, type: Int): MutationResult {
-        val url = "$server/api/voteOnSponsorTime" +
+        val url = "$writeServer/api/voteOnSponsorTime" +
             "?UUID=${urlEncode(uuid)}&userID=${urlEncode(userId)}&type=$type"
         return executeMutation(url, body = null)
     }
 
     fun setUsername(userId: String, username: String): MutationResult {
-        val url = "$server/api/setUsername" +
+        val url = "$writeServer/api/setUsername" +
             "?userID=${urlEncode(userId)}&username=${urlEncode(username)}"
         return executeMutation(url, body = null)
     }
@@ -233,5 +252,7 @@ internal class SponsorBlockClient(
 
     private companion object {
         const val CLIENT_VERSION = "0.2.4"
+        const val DEFAULT_CONNECT_TIMEOUT_MS = 10_000
+        const val DEFAULT_READ_TIMEOUT_MS = 15_000
     }
 }

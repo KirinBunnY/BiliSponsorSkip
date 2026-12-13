@@ -84,9 +84,11 @@ class XposedInit : IXposedHookLoadPackage, IXposedHookZygoteInit {
     ) {
         Log.d("initializing for ${lpparam.packageName} (${lpparam.appInfo.sourceDir})")
         val settings = SettingsRepository(application, loadedModulePath)
+        val catalog = ServerCatalogRepository(application)
         val controller = SkipController(
             settings = settings,
             localStatsStore = LocalSkipStatsStore(application),
+            catalog = catalog,
         )
         // dex 扫描结果按宿主版本持久化，DexKit 实例在本次初始化内共享，用完立即释放。
         val dexMethodCache = DexMethodCache.open(application, lpparam.packageName, lpparam.appInfo.sourceDir)
@@ -131,6 +133,9 @@ class XposedInit : IXposedHookLoadPackage, IXposedHookZygoteInit {
                 }.onFailure {
                     controller.reportPlayerFailure("Hook 安装", it)
                 }
+                // Hook 就绪之后再拉清单与预热节点，避免网络请求拖慢 Hook 安装。
+                runCatching { catalog.refresh() }.onFailure { Log.e("server catalog refresh failed", it) }
+                runCatching { controller.warmUpServers() }.onFailure { Log.e("server warm-up failed", it) }
             } finally {
                 dexScanner.close()
             }
