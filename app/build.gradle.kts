@@ -16,6 +16,9 @@ fun signingValue(keystoreKey: String, gradlePropertyName: String): String? =
     keystoreProperties.getProperty(keystoreKey)?.takeIf { it.isNotBlank() }
         ?: providers.gradleProperty(gradlePropertyName).orNull
 
+// keystore.properties 里不写 storeFile 时，默认认领仓库根目录的这把密钥。
+val LOCAL_KEYSTORE_NAME = "bilisponsorskip-release.jks"
+
 val releaseVersionName = providers.gradleProperty("releaseVersionName").orNull
     ?: keystoreProperties.getProperty("versionName")?.takeIf { it.isNotBlank() }
 val releaseVersionCode = (providers.gradleProperty("releaseVersionCode").orNull
@@ -23,6 +26,7 @@ val releaseVersionCode = (providers.gradleProperty("releaseVersionCode").orNull
     value.toIntOrNull() ?: error("releaseVersionCode must be an integer, got: $value")
 }
 val releaseStoreFile = signingValue("storeFile", "releaseStoreFile")
+    ?: LOCAL_KEYSTORE_NAME.takeIf { rootProject.file(it).exists() }
 val releaseStorePassword = signingValue("storePassword", "releaseStorePassword")
 val releaseKeyAlias = signingValue("keyAlias", "releaseKeyAlias")
 val releaseKeyPassword = signingValue("keyPassword", "releaseKeyPassword")
