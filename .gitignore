@@ -9,6 +9,7 @@ captures/
 *.apk
 *.jks
 *.keystore
+keystore.properties
 release-secrets.txt
 dist/
 artifacts/

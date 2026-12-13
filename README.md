@@ -66,7 +66,7 @@
 | --- | --- |
 | Android | 7.0（API 24）及以上 |
 | Hook 框架 | LSPosed，Xposed API 82 及以上 |
-| 模块包名 | `com.retrsoft.bilisponsorskip` |
+| 模块包名 | `io.github.kirinbunny.bilisponsorskip` |
 | 已真机验证 | 粉版 `tv.danmaku.bili` 9.4.0、9.5.0 |
 | 声明作用域 | 粉版、概念版、Play 版、HD 版 |
 

@@ -30,7 +30,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
             <intent-filter>
-                <action android:name="com.retrsoft.bilisponsorskip.OPEN_SETTINGS" />
+                <action android:name="io.github.kirinbunny.bilisponsorskip.OPEN_SETTINGS" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
@@ -39,7 +39,7 @@
             android:name=".SkipStatsReceiver"
             android:exported="true">
             <intent-filter>
-                <action android:name="com.retrsoft.bilisponsorskip.RECORD_LOCAL_SKIP" />
+                <action android:name="io.github.kirinbunny.bilisponsorskip.RECORD_LOCAL_SKIP" />
             </intent-filter>
         </receiver>
 
@@ -47,8 +47,8 @@
             android:name=".SettingsSyncReceiver"
             android:exported="true">
             <intent-filter>
-                <action android:name="com.retrsoft.bilisponsorskip.UPDATE_MODULE_SETTINGS" />
-                <action android:name="com.retrsoft.bilisponsorskip.REQUEST_MODULE_SETTINGS" />
+                <action android:name="io.github.kirinbunny.bilisponsorskip.UPDATE_MODULE_SETTINGS" />
+                <action android:name="io.github.kirinbunny.bilisponsorskip.REQUEST_MODULE_SETTINGS" />
             </intent-filter>
         </receiver>
 

@@ -1,16 +1,31 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
 
+// 本地签名：keystore.properties 放在仓库根目录，已在 .gitignore 里排除。
+// 该文件缺失时回落到 -P 参数（CI 用），两者都没有则产出未签名 APK。
+val keystoreProperties = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+
+fun signingValue(keystoreKey: String, gradlePropertyName: String): String? =
+    keystoreProperties.getProperty(keystoreKey)?.takeIf { it.isNotBlank() }
+        ?: providers.gradleProperty(gradlePropertyName).orNull
+
 val releaseVersionName = providers.gradleProperty("releaseVersionName").orNull
-val releaseVersionCode = providers.gradleProperty("releaseVersionCode").orNull?.let { value ->
+    ?: keystoreProperties.getProperty("versionName")?.takeIf { it.isNotBlank() }
+val releaseVersionCode = (providers.gradleProperty("releaseVersionCode").orNull
+    ?: keystoreProperties.getProperty("versionCode"))?.let { value ->
     value.toIntOrNull() ?: error("releaseVersionCode must be an integer, got: $value")
 }
-val releaseStoreFile = providers.gradleProperty("releaseStoreFile").orNull
-val releaseStorePassword = providers.gradleProperty("releaseStorePassword").orNull
-val releaseKeyAlias = providers.gradleProperty("releaseKeyAlias").orNull
-val releaseKeyPassword = providers.gradleProperty("releaseKeyPassword").orNull
+val releaseStoreFile = signingValue("storeFile", "releaseStoreFile")
+val releaseStorePassword = signingValue("storePassword", "releaseStorePassword")
+val releaseKeyAlias = signingValue("keyAlias", "releaseKeyAlias")
+val releaseKeyPassword = signingValue("keyPassword", "releaseKeyPassword")
 val hasReleaseSigning = listOf(
     releaseStoreFile,
     releaseStorePassword,
@@ -19,7 +34,7 @@ val hasReleaseSigning = listOf(
 ).all { !it.isNullOrBlank() }
 
 android {
-    namespace = "com.retrsoft.bilisponsorskip"
+    namespace = "io.github.kirinbunny.bilisponsorskip"
     compileSdk = 35
 
     sourceSets {
@@ -27,17 +42,17 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.retrsoft.bilisponsorskip"
+        applicationId = "io.github.kirinbunny.bilisponsorskip"
         minSdk = 24
         targetSdk = 35
-        versionCode = releaseVersionCode ?: 6
-        versionName = releaseVersionName ?: "0.2.4"
+        versionCode = releaseVersionCode ?: 1003008
+        versionName = releaseVersionName ?: "1.3.8-fork.1"
     }
 
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {
-                storeFile = file(requireNotNull(releaseStoreFile))
+                storeFile = rootProject.file(requireNotNull(releaseStoreFile))
                 storePassword = requireNotNull(releaseStorePassword)
                 keyAlias = requireNotNull(releaseKeyAlias)
                 keyPassword = requireNotNull(releaseKeyPassword)
