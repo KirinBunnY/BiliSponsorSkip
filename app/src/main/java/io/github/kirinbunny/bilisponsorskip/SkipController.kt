@@ -502,12 +502,15 @@ internal class SkipController(
     }
 
     /**
-     * 启动后在后台给节点池预热：并发探活前几个候选，让第一次播放就能选中可用且较快的节点。
+     * 启动后在后台给节点池预热：并发探活候选节点，让第一次播放就能选中可用且较快的节点。
+     * 候选按等距抽样而不是直接取前几个——清单里靠后的镜像往往比主站快得多，只探前排会永远选不到它们。
      * 只在后台线程调用，最坏几秒内结束，绝不阻塞播放路径。
      */
     fun warmUpServers(limit: Int = WARM_UP_NODES) {
-        val pending = java.util.concurrent.ConcurrentLinkedQueue(pool.statuses().take(limit).map { it.node.url })
-        if (pending.isEmpty()) return
+        val all = pool.statuses().map { it.node.url }
+        if (all.isEmpty()) return
+        val picked = if (all.size <= limit) all else stridePick(all, limit)
+        val pending = java.util.concurrent.ConcurrentLinkedQueue(picked)
         val threads = (1..minOf(WARM_UP_CONCURRENCY, pending.size)).map { index ->
             Thread({
                 while (true) {
@@ -523,6 +526,13 @@ internal class SkipController(
         }
         threads.forEach { it.join(WARM_UP_JOIN_MS) }
         Log.d("server warm-up finished: read=${pool.readUrl()}; write=${pool.writeUrl()}")
+    }
+
+    private fun stridePick(all: List<String>, limit: Int): List<String> {
+        val step = all.size.toDouble() / limit
+        return (0 until limit)
+            .map { index -> all[(index * step).toInt().coerceAtMost(all.lastIndex)] }
+            .distinct()
     }
 
     private fun ensureLoaded(key: VideoKey) {
@@ -710,8 +720,8 @@ internal class SkipController(
         const val RETRY_DELAY_MS = 1_000L
         const val READ_CONNECT_TIMEOUT_MS = 4_000
         const val READ_TIMEOUT_MS = 7_000
-        const val WARM_UP_NODES = 8
-        const val WARM_UP_CONCURRENCY = 4
+        const val WARM_UP_NODES = 12
+        const val WARM_UP_CONCURRENCY = 6
         const val WARM_UP_JOIN_MS = 4_000L
         const val TRANSIENT_FAILURE_COOLDOWN_MS = 30_000L
         const val PERMANENT_FAILURE_COOLDOWN_MS = 5 * 60_000L

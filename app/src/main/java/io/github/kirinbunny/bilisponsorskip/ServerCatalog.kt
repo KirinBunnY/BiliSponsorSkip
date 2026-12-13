@@ -99,7 +99,11 @@ internal class ServerCatalogRepository(
         if (!refreshing.compareAndSet(false, true)) return
         try {
             for (remote in REMOTE_SOURCES) {
-                val body = fetcher(remote) ?: continue
+                val body = fetcher(remote)
+                if (body == null) {
+                    Log.d("server catalog source unavailable: $remote")
+                    continue
+                }
                 val parsed = ServerCatalogParser.parse(body) ?: continue
                 if (parsed.isEmpty()) continue
                 preferences.edit()
@@ -130,24 +134,21 @@ internal class ServerCatalogRepository(
         return ServerCatalogParser.parse(body)?.takeIf { it.isNotEmpty() }
     }
 
-    private fun readBundled(): List<ServerNode> = runCatching {
-        val body = appContext.assets.open(BUNDLED_ASSET).use { input ->
-            ByteArrayOutputStream().also { output -> input.copyTo(output) }.toString("UTF-8")
-        }
-        ServerCatalogParser.parse(body).orEmpty()
-    }.onFailure { Log.e("failed to read bundled server catalog", it) }
-        .getOrDefault(emptyList())
+    private fun readBundled(): List<ServerNode> =
+        ServerCatalogParser.parse(BundledServerList.JSON).orEmpty()
 
     private companion object {
         const val PREFERENCES = "io_github_kirinbunny_bilisponsorskip_catalog"
         const val KEY_JSON = "catalog_json"
         const val KEY_FETCHED_AT = "catalog_fetched_at"
-        const val BUNDLED_ASSET = "bilibili_sponsorblock_servers.json"
         const val TTL_MS = 7L * 24 * 60 * 60 * 1000
         const val MAX_BODY_BYTES = 1 shl 19
 
+        // GitHub raw 在国内经常不可达，jsDelivr 通常可用，第三个是节点维护者自己的镜像。
         val REMOTE_SOURCES = listOf(
+            "https://cdn.jsdelivr.net/gh/BilibiliSponsorBlock/server_list@main/data/servers.json",
             "https://raw.githubusercontent.com/BilibiliSponsorBlock/server_list/main/data/servers.json",
+            "https://nkbe.top/bilisponsorblock/servers.v4.json",
         )
 
         fun fetchCatalog(url: String): String? = runCatching {

@@ -200,6 +200,33 @@ progress marker attached
 
 产物位于 `app/build/outputs/apk/debug/app-debug.apk`。Release 构建若未提供签名参数，会生成未签名 APK。
 
+### 本地签名
+
+把签名密钥放到仓库根目录（默认名 `bilisponsorskip-release.jks`），再新建 `keystore.properties`：
+
+```properties
+storePassword=你的库密码
+keyPassword=你的密钥密码
+keyAlias=你的别名
+# 可选：密钥不在默认位置时再补这一行
+# storeFile=D:/keys/your-release.jks
+```
+
+`keystore.properties` 与 `*.jks` 均已在 `.gitignore` 中，不会进入仓库。之后 `./gradlew assembleRelease` 会产出已签名的 `app-release.apk`。
+
+### 发布 Release（GitHub Actions）
+
+推送形如 `v1.3.8` 或 `v1.3.8-fork.1` 的 tag 会触发 `.github/workflows/release.yml`：跑测试 → 签名构建 → 校验签名 → 上传 APK 与 SHA-256 到 GitHub Release。发布说明取自 `CHANGELOG.md` 的 `## Unreleased` 段落。
+
+仓库需要配置 4 个 Actions secret：
+
+| Secret | 内容 |
+|---|---|
+| `SIGNING_KEY` | `bilisponsorskip-release.jks` 的 Base64（`base64 -w0 bilisponsorskip-release.jks`） |
+| `KEY_ALIAS` | 密钥别名，如 `bilisponsorskip` |
+| `KEY_STORE_PASSWORD` | 库密码 |
+| `KEY_PASSWORD` | 密钥密码（PKCS12 下与库密码相同） |
+
 ## 开发与贡献
 
 提交改动前请运行：

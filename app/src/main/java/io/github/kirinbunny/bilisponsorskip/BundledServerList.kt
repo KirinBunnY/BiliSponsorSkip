@@ -1,5 +1,18 @@
+package io.github.kirinbunny.bilisponsorskip
+
+/**
+ * 内置节点清单兜底。
+ * 之所以放在代码里而不是 assets：模块代码运行在宿主（B站）进程内，
+ * 那里的 Context 是宿主的，assets 里没有模块的文件；改用宿主的 AssetManager
+ * 读取必然失败，所以这里直接编译进 dex，任何进程都能读到。
+ * 内容与 BilibiliSponsorBlock/server_list 的 servers.json 同结构。
+ */
+internal object BundledServerList {
+    const val NODE_COUNT = 17
+
+    val JSON: String = """
 {
-  "$schema": "https://raw.githubusercontent.com/BilibiliSponsorBlock/server_list/main/schema/server-list.schema.json",
+  "${'$'}schema": "https://raw.githubusercontent.com/BilibiliSponsorBlock/server_list/main/schema/server-list.schema.json",
   "schemaVersion": 4,
   "updatedAt": "2026-12-12",
   "source": "https://raw.githubusercontent.com/BilibiliSponsorBlock/server_list/main/data/servers.json",
@@ -226,4 +239,6 @@
       }
     }
   ]
+}
+"""
 }
